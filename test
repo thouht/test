@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Love</title>
+  <style>
+    :root{
+      --bg1:#0b1020;
+      --bg2:#1b1f3a;
+      --txt:#ffffff;
+    }
+    html,body{height:100%;margin:0}
+    body{
+      overflow:hidden;
+      background: radial-gradient(1200px 800px at 30% 25%, #2a2f63 0%, var(--bg2) 35%, var(--bg1) 100%);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+      color:var(--txt);
+    }
+    .center{
+      position:absolute; inset:0;
+      display:grid; place-items:center;
+      text-align:center;
+      pointer-events:none;
+      padding:24px;
+    }
+    h1{
+      margin:0;
+      font-size: clamp(32px, 6vw, 84px);
+      letter-spacing: 1px;
+      text-shadow: 0 10px 30px rgba(0,0,0,.35);
+      line-height: 1.15;
+    }
+    .sub{
+      margin-top:12px;
+      font-size: clamp(14px, 2.2vw, 20px);
+      opacity:.9;
+      text-shadow: 0 8px 24px rgba(0,0,0,.35);
+    }
+
+    /* 轻微呼吸光晕 */
+    .glow{
+      position:absolute; inset:-20%;
+      background:
+        radial-gradient(closest-side at 50% 50%, rgba(255, 90, 156,.18), transparent 60%),
+        radial-gradient(closest-side at 30% 70%, rgba(255, 200, 90,.12), transparent 55%),
+        radial-gradient(closest-side at 75% 30%, rgba(120, 200, 255,.10), transparent 55%);
+      filter: blur(12px);
+      animation: breathe 6s ease-in-out infinite;
+      pointer-events:none;
+    }
+    @keyframes breathe{
+      0%,100%{transform:scale(1)}
+      50%{transform:scale(1.06)}
+    }
+
+    /* Canvas 全屏 */
+    canvas{
+      position:absolute; inset:0;
+      width:100%; height:100%;
+      display:block;
+    }
+
+    /* 顶部提示 */
+    .hint{
+      position:absolute; left:16px; bottom:14px;
+      font-size:12px; opacity:.75;
+      background: rgba(255,255,255,.06);
+      border: 1px solid rgba(255,255,255,.10);
+      border-radius: 999px;
+      padding: 8px 12px;
+      backdrop-filter: blur(8px);
+      pointer-events:none;
+      user-select:none;
+    }
+  </style>
+</head>
+<body>
+  <div class="glow"></div>
+
+  <!-- 多层爱心：飘落 + 漂浮 + 交互 -->
+  <canvas id="fall"></canvas>
+  <canvas id="float"></canvas>
+  <canvas id="fx"></canvas>
+
+  <div class="center" aria-hidden="true">
+    <div>
+      <h1>彭秋月，I love you</h1>
+      <div class="sub">点击、移动鼠标，会有更多爱心特效</div>
+    </div>
+  </div>
+
+  <div class="hint">Tips：点击屏幕/移动鼠标，爱心会“爆开”并产生尾迹</div>
+
+  <script>
+    // ---------- 工具 ----------
+    const DPR = Math.min(2, window.devicePixelRatio || 1);
+    function resizeCanvas(c){
+      const r = c.getBoundingClientRect();
+      c.width  = Math.floor(r.width * DPR);
+      c.height = Math.floor(r.height * DPR);
+      const ctx = c.getContext('2d');
+      ctx.setTransform(DPR,0,0,DPR,0,0);
+      return ctx;
+    }
+    function rand(min,max){ return Math.random()*(max-min)+min; }
+    function clamp(v,a,b){ return Math.max(a, Math.min(b,v)); }
+
+    // 画爱心（用贝塞尔曲线）
+    function drawHeart(ctx, x, y, size, rot, color, alpha=1){
+      ctx.save();
+      ctx.translate(x,y);
+      ctx.rotate(rot);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+
+      const s = size;
+      ctx.beginPath();
+      ctx.moveTo(0, -0.35*s);
+      ctx.bezierCurveTo(0.50*s, -0.95*s, 1.20*s, -0.15*s, 0, 0.75*s);
+      ctx.bezierCurveTo(-1.20*s, -0.15*s, -0.50*s, -0.95*s, 0, -0.35*s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 渐变爱心色板
+    const palette = [
+      "#ff4d6d", "#ff6fae", "#ff2d55", "#ff7a00",
+      "#ffb703", "#ff5ac8", "#ff4fd8", "#ff3b30",
+      "#ffd1dc", "#ff9ad5"
+    ];
+    function pickColor(){ return palette[(Math.random()*palette.length)|0]; }
+
+    // ---------- Canvas 1：飘落爱心 ----------
+    const cFall = document.getElementById('fall');
+    let ctxFall = resizeCanvas(cFall);
+    let fallHearts = [];
+
+    function spawnFall(n=8){
+      const w = cFall.getBoundingClientRect().width;
+      for(let i=0;i<n;i++){
+        fallHearts.push({
+          x: rand(0,w),
+          y: rand(-120,-20),
+          vx: rand(-0.35, 0.35),
+          vy: rand(0.7, 2.3),
+          rot: rand(-0.8,0.8),
+          vr: rand(-0.02,0.02),
+          size: rand(10, 26),
+          color: pickColor(),
+          alpha: rand(0.55, 0.95)
+        });
+      }
+    }
+
+    // ---------- Canvas 2：漂浮爱心气泡 ----------
+    const cFloat = document.getElementById('float');
+    let ctxFloat = resizeCanvas(cFloat);
+    let floatHearts = [];
+
+    function spawnFloat(n=5){
+      const rect = cFloat.getBoundingClientRect();
+      for(let i=0;i<n;i++){
+        floatHearts.push({
+          x: rand(0, rect.width),
+          y: rand(rect.height+20, rect.height+180),
+          vy: rand(-0.35, -1.10),
+          vx: rand(-0.25, 0.25),
+          drift: rand(0.004, 0.012),
+          t: rand(0, Math.PI*2),
+          size: rand(14, 34),
+          rot: rand(-0.6,0.6),
+          vr: rand(-0.015,0.015),
+          color: pickColor(),
+          alpha: rand(0.25, 0.60)
+        });
+      }
+    }
+
+    // ---------- Canvas 3：交互特效（爆炸 + 尾迹） ----------
+    const cFx = document.getElementById('fx');
+    let ctxFx = resizeCanvas(cFx);
+    let particles = [];
+    let trails = [];
+
+    function burst(x,y, power=1){
+      const count = Math.floor(rand(12, 26) * power);
+      for(let i=0;i<count;i++){
+        const ang = rand(0, Math.PI*2);
+        const spd = rand(1.2, 4.6) * power;
+        particles.push({
+          x, y,
+          vx: Math.cos(ang)*spd,
+          vy: Math.sin(ang)*spd - rand(0.3,1.5),
+          rot: rand(-1.2,1.2),
+          vr: rand(-0.10,0.10),
+          size: rand(6, 14) * power,
+          color: pickColor(),
+          life: rand(35, 70),
+          alpha: rand(0.7, 1.0)
+        });
+      }
+      // 中心再来一个大爱心闪一下
+      particles.push({
+        x, y, vx:0, vy:0,
+        rot: rand(-0.4,0.4),
+        vr:0,
+        size: rand(26, 46) * power,
+        color: pickColor(),
+        life: rand(14, 22),
+        alpha: 0.95,
+        pop:true
+      });
+    }
+
+    function addTrail(x,y){
+      trails.push({
+        x,y,
+        size: rand(8, 16),
+        rot: rand(-0.5,0.5),
+        color: pickColor(),
+        life: rand(18, 28),
+        alpha: rand(0.35, 0.65)
+      });
+      if(trails.length > 120) trails.splice(0, trails.length-120);
+    }
+
+    // ---------- 动画循环 ----------
+    function tick(){
+      const rectFall = cFall.getBoundingClientRect();
+      const rectFloat = cFloat.getBoundingClientRect();
+
+      // 飘落
+      ctxFall.clearRect(0,0,rectFall.width,rectFall.height);
+      for(let i=fallHearts.length-1;i>=0;i--){
+        const h = fallHearts[i];
+        h.x += h.vx;
+        h.y += h.vy;
+        h.rot += h.vr;
+
+        // 轻微摆动
+        h.x += Math.sin(h.y*0.01) * 0.25;
+
+        drawHeart(ctxFall, h.x, h.y, h.size, h.rot, h.color, h.alpha);
+
+        if(h.y - 60 > rectFall.height){
+          fallHearts.splice(i,1);
+        }
+      }
+      if(fallHearts.length < 90) spawnFall(6);
+
+      // 漂浮
+      ctxFloat.clearRect(0,0,rectFloat.width,rectFloat.height);
+      for(let i=floatHearts.length-1;i>=0;i--){
+        const b = floatHearts[i];
+        b.t += b.drift;
+        b.x += b.vx + Math.cos(b.t)*0.25;
+        b.y += b.vy;
+        b.rot += b.vr;
+
+        // 越往上越淡
+        const fade = clamp((b.y / rectFloat.height), 0, 1);
+        drawHeart(ctxFloat, b.x, b.y, b.size, b.rot, b.color, b.alpha * (0.2 + 0.8*fade));
+
+        if(b.y + 80 < 0){
+          floatHearts.splice(i,1);
+        }
+      }
+      if(floatHearts.length < 45) spawnFloat(4);
+
+      // FX：尾迹 + 粒子
+      const rectFx = cFx.getBoundingClientRect();
+      ctxFx.clearRect(0,0,rectFx.width,rectFx.height);
+
+      // 尾迹先画（更柔）
+      for(let i=trails.length-1;i>=0;i--){
+        const t = trails[i];
+        t.life -= 1;
+        const a = (t.life/28) * t.alpha;
+        drawHeart(ctxFx, t.x, t.y, t.size, t.rot, t.color, a);
+        if(t.life <= 0) trails.splice(i,1);
+      }
+
+      // 粒子
+      for(let i=particles.length-1;i>=0;i--){
+        const p = particles[i];
+        p.life -= 1;
+
+        if(!p.pop){
+          // 重力与阻尼
+          p.vy += 0.04;
+          p.vx *= 0.985;
+          p.vy *= 0.985;
+
+          p.x += p.vx;
+          p.y += p.vy;
+          p.rot += p.vr;
+        } else {
+          // pop 大爱心：快速淡出
+          p.alpha *= 0.93;
+        }
+
+        const a = clamp(p.life/70, 0, 1) * p.alpha;
+        drawHeart(ctxFx, p.x, p.y, p.size, p.rot, p.color, a);
+
+        if(p.life <= 0 || p.alpha < 0.02) particles.splice(i,1);
+      }
+
+      requestAnimationFrame(tick);
+    }
+
+    // ---------- 交互 ----------
+    let lastMove = 0;
+    window.addEventListener('pointermove', (e)=>{
+      const now = performance.now();
+      if(now - lastMove > 12){
+        addTrail(e.clientX, e.clientY);
+        lastMove = now;
+      }
+    }, {passive:true});
+
+    window.addEventListener('pointerdown', (e)=>{
+      burst(e.clientX, e.clientY, 1.1);
+    }, {passive:true});
+
+    // 双击更大爆炸
+    window.addEventListener('dblclick', (e)=>{
+      burst(e.clientX, e.clientY, 1.7);
+    }, {passive:true});
+
+    // ---------- 自适应 ----------
+    function onResize(){
+      ctxFall = resizeCanvas(cFall);
+      ctxFloat = resizeCanvas(cFloat);
+      ctxFx = resizeCanvas(cFx);
+    }
+    window.addEventListener('resize', onResize);
+
+    // 初始化
+    spawnFall(60);
+    spawnFloat(22);
+    tick();
+  </script>
+</body>
+</html>
